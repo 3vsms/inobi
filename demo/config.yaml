@@ -1,0 +1,21 @@
+input:
+  type: kafka
+  brokers: [redpanda:9092]
+  topic: security-events
+  consumer_group: inobi
+  kafka_version: 2.0.0
+
+rules:
+  directory: rules/
+
+functions:
+  directory: functions/
+
+metrics:
+  port: 8081
+
+outputs:
+  - type: kafka
+    brokers: [redpanda:9092]
+    topic: security-alerts
+    kafka_version: 2.0.0

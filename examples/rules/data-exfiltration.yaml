@@ -1,0 +1,21 @@
+title: Data exfiltration
+id: 101
+description: Internal host sent over 1 GB to the internet via FTP, SSH (SCP/SFTP) or SMB within a 1 hour window.
+level: high
+status: experimental
+type: event
+scopes: [network-traffic]
+
+detection:
+  match: >
+    event.action == "network-traffic"
+      and event.destination.port in [20, 21, 22, 445]
+      and isPrivateIP(event.source.ip)
+      and isPublicIP(event.destination.ip)
+  extended_match:
+    - >
+      let total = kvAdd(event.source.ip, event.source.bytes, duration("1h"));
+      project(total, "total_bytes_sent");
+      total > 1000000000
+  timeout: 24h
+  timeout_by: [source.ip]

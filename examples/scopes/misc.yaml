@@ -1,0 +1,4 @@
+scopes:
+  - name: process
+    field: action
+    prefix: process-

@@ -1,0 +1,14 @@
+scopes:
+  - name: network
+    field: action
+    prefix: network-
+
+  - name: network-traffic
+    parent: network
+    field: action
+    equals: network-traffic
+
+  - name: network-request
+    parent: network
+    field: action
+    equals: network-request

@@ -1,0 +1,22 @@
+title: Brute force followed by login success
+id: 103
+description: Detects a successful login from an IP address that had multiple recent failed login attempts.
+level: high
+status: experimental
+type: composite
+
+detection:
+  parts:
+    - name: failed_logins
+      rule: 1030
+      group_by: [source.ip]
+      store: [source.ip, action, failure_count]
+
+    - name: successful_login
+      rule: 1031
+      group_by: [source.ip]
+      store: [source.ip, user.name, action]
+
+  timespan: 2m
+  timeout: 30m
+  ordered: true

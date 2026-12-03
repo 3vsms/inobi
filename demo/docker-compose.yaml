@@ -1,0 +1,52 @@
+services:
+  redpanda:
+    image: redpandadata/redpanda:v25.2.2
+    command:
+      - redpanda start
+      - --kafka-addr internal://0.0.0.0:9092
+      - --advertise-kafka-addr internal://redpanda:9092
+      - --smp 1
+      - --memory 1G
+      - --mode dev-container
+
+  console:
+    image: redpandadata/console:v3.2.1
+    entrypoint: /bin/sh
+    command: -c "echo \"$$CONSOLE_CONFIG_FILE\" > /tmp/config.yml; /app/console"
+    environment:
+      CONFIG_FILEPATH: /tmp/config.yml
+      CONSOLE_CONFIG_FILE: |
+        kafka:
+          brokers: ["redpanda:9092"]
+    ports:
+      - 8080:8080
+    depends_on:
+      - redpanda
+
+  producer:
+    build: .
+    environment:
+    - PYTHONUNBUFFERED=1
+    depends_on:
+      - redpanda
+
+  inobi:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    volumes:
+      - ./config.yaml:/app/config.yaml
+      - ../examples/rules:/app/rules
+      - ../examples/functions:/app/functions
+    ports:
+      - 8081:8081
+    depends_on:
+      - redpanda
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    user: "0:0"
+    volumes:
+      - "./prometheus.yml:/etc/prometheus/prometheus.yml"
+    ports:
+      - 9090:9090

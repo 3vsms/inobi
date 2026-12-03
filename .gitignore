@@ -1,0 +1,31 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+dist/
+
+# Go
+go.work
+go.work.sum
+*.prof
+
+# Environment
+.env
+
+# Python
+.venv
+__pycache__
+
+# Docs build
+site/
+.cache
+
+# Runtime data
+state/
+!/internal/state/
+geo/
+*.json

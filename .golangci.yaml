@@ -1,0 +1,91 @@
+version: "2"
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - nilnil
+    - unconvert
+    - unparam
+    - whitespace
+    - testifylint
+    - gosec
+    - forcetypeassert
+    - tagliatelle
+    - embeddedstructfieldcheck
+    - revive
+    - promlinter
+    - predeclared
+    - prealloc
+    - perfsprint
+    - nilnesserr
+    - nilerr
+    - modernize
+    - godox
+    - goconst
+    - errorlint
+    - dupl
+    - dupword
+    - asciicheck
+
+  settings:
+    errcheck:
+      exclude-functions:
+        - (net.Conn).Close
+        - (net.Conn).SetDeadline
+        - (net.Conn).SetReadDeadline
+        - (net.Conn).SetWriteDeadline
+        - (net.Listener).Close
+        - (*crypto/tls.Conn).Close
+        - (*crypto/tls.Conn).SetDeadline
+        - (*crypto/tls.Conn).SetReadDeadline
+        - (*crypto/tls.Conn).SetWriteDeadline
+        - (*net.TCPConn).Close
+        - (*net.UnixConn).Close
+        - (*net.TCPListener).Close
+        - (*net.UnixListener).Close
+    gosec:
+      excludes:
+        - G104
+    revive:
+      enable-default-rules: true
+      rules:
+        - name: exported
+          disabled: true
+        - name: empty-block
+          disabled: true
+    tagliatelle:
+      case:
+        ignored-fields:
+          - TestID
+          - TestIDs
+        rules:
+          json: snake
+          yaml: snake
+        extended-rules:
+          expr:
+            case: camel
+            extra-initialisms: true
+            initialism-overrides:
+              IP: true
+              CIDR: true
+              URL: true
+    errorlint:
+      comparison: false
+
+  exclusions:
+    rules:
+      - path: internal/engine/exprenv\.go
+        linters:
+          - forcetypeassert
+          - nilerr
+      - path: _test\.go
+        linters:
+          - forcetypeassert
+      - path: internal/streams/
+        linters:
+          - forcetypeassert
+

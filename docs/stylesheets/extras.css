@@ -1,0 +1,47 @@
+.success {
+  color: #4caf50 !important;
+}
+
+.error {
+  color: #f44336 !important;
+}
+
+.warning {
+  color: #ff9800 !important;
+}
+
+.info {
+  color: #2196f3 !important;
+}
+
+.req {
+  color: #2196f3 !important;
+}
+
+.opt {
+  color: #9e9e9e !important;
+}
+
+.nowrap-first td:first-child,
+.nowrap-first th:first-child {
+  white-space: nowrap;
+}
+
+@media screen and (max-width: 44.984375em) {
+  .md-footer__link {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .md-footer__link--prev .md-footer__title {
+    display: block;
+  }
+
+  .md-footer__title {
+    min-width: 0;
+    padding: 0 0.6rem;
+    font-size: 0.75rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

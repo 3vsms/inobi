@@ -1,0 +1,35 @@
+rule_id: 101
+
+tests:
+  - name: large external transfer
+    events:
+      - '{"action": "network-traffic", "source": {"ip": "192.168.1.10", "bytes": 500000000}, "destination": {"ip": "8.8.8.8", "port": 22}}'
+      - '{"action": "network-traffic", "source": {"ip": "192.168.1.10", "bytes": 600000000}, "destination": {"ip": "8.8.8.8", "port": 21}}'
+      - '{"action": "network-traffic", "source": {"ip": "192.168.1.10", "bytes": 50000000}, "destination": {"ip": "8.8.8.8", "port": 22}}'
+    expect_alert: true
+    expect_fields:
+      source:
+        ip: "192.168.1.10"
+      total_bytes_sent: 1150000000
+
+  - name: small external transfer
+    events:
+      - '{"action": "network-traffic", "source": {"ip": "10.0.0.5", "bytes": 500000000}, "destination": {"ip": "1.1.1.1", "port": 22}}'
+      - '{"action": "network-traffic", "source": {"ip": "10.0.0.5", "bytes": 400000000}, "destination": {"ip": "1.1.1.1", "port": 445}}'
+    expect_alert: false
+
+  - name: large transfer over unmonitored port
+    events:
+      - '{"action": "network-traffic", "source": {"ip": "10.0.0.6", "bytes": 2000000000}, "destination": {"ip": "1.1.1.1", "port": 443}}'
+    expect_alert: false
+
+  - name: internal to internal transfer
+    events:
+      - '{"action": "network-traffic", "source": {"ip": "192.168.1.11", "bytes": 2000000000}, "destination": {"ip": "192.168.1.20", "port": 445}}'
+      - '{"action": "network-traffic", "source": {"ip": "192.168.1.11", "bytes": 500000000}, "destination": {"ip": "192.168.1.20", "port": 22}}'
+    expect_alert: false
+
+  - name: external to external transfer
+    events:
+      - '{"action": "network-traffic", "source": {"ip": "8.8.8.8", "bytes": 2000000000}, "destination": {"ip": "1.1.1.1", "port": 22}}'
+    expect_alert: false

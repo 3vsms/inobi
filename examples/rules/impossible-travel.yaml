@@ -1,0 +1,46 @@
+title: Impossible login travel speed
+id: 102
+description: User logged in from locations requiring impossible travel speed between logins.
+level: info
+status: experimental
+type: event
+scopes: [auth]
+
+detection:
+  match: >
+    event.action == "login-success"
+      and isPublicIP(event.source.ip)
+  extended_match:
+    - date(event.timestamp, "2006-01-02T15:04:05.999999999Z07:00") | setLocal("ts") != nil
+    - |
+      geoIP(event.source.ip) | project("_geo") | setLocal("geo");
+      local.geo?.lat != nil
+    - |
+      let key_ttl = duration("45h");
+      kvSwap(event.user.name, {
+          "ts": local.ts,
+          "src_ip": event.source.ip,
+          "geo": local.geo
+        }, key_ttl) | project("_previous_login") | setLocal("prev");
+      local.prev != nil
+    - |
+      let alert_threshold_kph = 900.0;
+
+      let raw_dist = geoDistance(local.prev.geo.lat, local.prev.geo.lon, local.geo.lat, local.geo.lon);
+      let adjusted = raw_dist - local.prev.geo.acc - local.geo.acc;
+      let dist = (adjusted > 0.0 ? adjusted : 0.0) | project("_distance_km");
+
+      let hrs = abs((local.ts - date(local.prev.ts)).Hours()) | project("_time_delta_hours");
+      let kph = hrs > 0 ? (dist / hrs) | project("_travel_speed_kph") : 0.0;
+
+      kph > alert_threshold_kph
+  timeout: 30s
+  timeout_by: [user.name]
+
+risk:
+  - entity_type: user
+    field: user.name
+    score: 30
+    scaling: 0.1
+    ttl: 8h
+    decay: linear

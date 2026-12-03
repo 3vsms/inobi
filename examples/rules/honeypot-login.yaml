@@ -1,0 +1,12 @@
+title: Honeypot account login attempt
+id: 104
+description: A login attempt was detected using a honeypot (decoy) account.
+level: high
+status: experimental
+type: event
+scopes: [auth]
+
+detection:
+  match: >
+    iHasPrefix(event.action, "login-")
+      and iEqual(event.user.name, "superadmin")

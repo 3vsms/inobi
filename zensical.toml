@@ -1,0 +1,46 @@
+[project]
+site_name = "Inobi Docs"
+site_url = "https://3vsms.github.io/inobi/"
+repo_url = "https://github.com/3vsms/inobi"
+extra_css = ["stylesheets/extras.css"]
+
+nav = [
+  { Quickstart = "index.md" },
+  { Architecture = "getting-started/architecture.md" },
+  { "Docker Demo" = "getting-started/docker-demo.md" },
+  { Reference = [{ Config = "reference/config.md" }, { Rules = "reference/rules.md" }, { Expressions = "reference/expressions.md" }, { Tests = "reference/tests.md" }, { Scopes = "reference/scopes.md" }, { Risk = "reference/risk.md" }, { UDFs = "reference/udf.md" }] },
+]
+
+[project.theme]
+variant = "classic"
+favicon = "assets/favicon.svg"
+features = [
+    "navigation.instant",
+    "content.code.copy",
+    "search.suggest",
+    "navigation.sections",
+    "navigation.footer",
+]
+
+[project.theme.icon]
+logo = "material/text-box-multiple-outline"
+repo = "fontawesome/brands/github"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "black"
+accent = "blue"
+toggle.icon = "material/toggle-switch-off-outline"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "black"
+accent = "blue"
+toggle.icon = "material/toggle-switch"
+toggle.name = "Switch to light mode"
+
+[project.extra]
+generator = false

@@ -1,0 +1,15 @@
+input:
+  type: file
+  path: /dev/null
+
+rules:
+  directory: rules/
+
+functions:
+  directory: functions/
+
+scopes:
+  directory: scopes/
+
+outputs:
+  - type: stdout

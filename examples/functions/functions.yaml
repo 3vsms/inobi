@@ -1,0 +1,12 @@
+distinct:
+  args: [maps, field]
+  environments: [extended_match, aggregation, projections]
+  expr: uniq(map(maps, getPath(#, field)))
+
+timeDelta:
+  args: [events, field, layout]
+  environments: [projections]
+  expr: >
+    let timestamps = map(events, (layout == nil ? date(getPath(#, field)) : date(getPath(#, field), layout)).Unix());
+    let delta = maxVal(timestamps) - minVal(timestamps);
+    delta < 1 ? 1 : delta

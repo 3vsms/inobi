@@ -1,0 +1,39 @@
+rule_id: 102
+requires: [geoip]
+
+tests:
+  - name: impossible travel
+    events:
+      - '{"action": "login-success", "user": {"name": "testuser"}, "source": {"ip": "223.5.5.5"}, "timestamp": "2025-09-17T22:22:13.660022Z"}'
+      - '{"action": "login-success", "user": {"name": "testuser"}, "source": {"ip": "8.8.4.4"}, "timestamp": "2025-09-17T23:58:17.719991Z"}'
+    expect_alert: true
+    expect_fields:
+      _geo:
+        country: US
+    expect_risk:
+      - entity_type: user
+        entity_value: "testuser"
+
+  - name: out of order impossible travel
+    events:
+      - '{"action": "login-success", "user": {"name": "testuser1"}, "source": {"ip": "8.8.4.4"}, "timestamp": "2025-09-17T22:23:17.719991Z"}'
+      - '{"action": "login-success", "user": {"name": "testuser1"}, "source": {"ip": "223.5.5.5"}, "timestamp": "2025-09-17T22:22:13.660022Z"}'
+    expect_alert: true
+
+  - name: first time seen user
+    events:
+      - '{"action": "login-success", "user": {"name": "testuser2"}, "source": {"ip": "8.8.4.4"}, "timestamp": "2025-09-17T22:21:17.719991Z"}'
+    expect_alert: false
+
+  - name: possible travel
+    events:
+      - '{"action": "login-success", "user": {"name": "testuser3"}, "source": {"ip": "223.5.5.5"}, "timestamp": "2025-09-17T22:21:17.719991Z"}'
+      - '{"action": "login-success", "user": {"name": "testuser3"}, "source": {"ip": "223.6.6.6"}, "timestamp": "2025-09-17T22:22:13.660022Z"}'
+    expect_alert: false
+
+  - name: private IP between events
+    events:
+      - '{"action": "login-success", "user": {"name": "testuser4"}, "source": {"ip": "223.5.5.5"}, "timestamp": "2025-09-17T22:21:17.719991Z"}'
+      - '{"action": "login-success", "user": {"name": "testuser4"}, "source": {"ip": "192.168.1.1"}, "timestamp": "2025-09-17T22:21:55.719991Z"}'
+      - '{"action": "login-success", "user": {"name": "testuser4"}, "source": {"ip": "8.8.4.4"}, "timestamp": "2025-09-17T22:22:13.660022Z"}'
+    expect_alert: true

@@ -1,0 +1,4 @@
+scopes:
+  - name: auth
+    field: action
+    prefix: login-

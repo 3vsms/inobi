@@ -1,0 +1,21 @@
+input:
+  type: file
+  path: events.json
+  start_position: beginning
+
+rules:
+  directory: rules/
+
+scopes:
+  directory: scopes/
+
+functions:
+  directory: functions/
+
+logging:
+  type: stdout
+  level: info
+
+outputs:
+  - type: file
+    path: alerts.json

@@ -1,0 +1,74 @@
+rule_id: 103
+
+tests:
+  - name: brute force followed by success
+    events:
+      - '{"action": "login-failure", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+      - '{"action": "login-success", "source": {"ip": "203.0.113.50"}, "user": {"name": "admin"}}'
+    expect_alert: true
+    expect_fields:
+      failed_logins:
+        data:
+          failure_count: 10
+          action: login-failure
+          source:
+            ip: 203.0.113.50
+      successful_login:
+        data:
+          action: login-success
+          user:
+            name: admin
+          source:
+            ip: 203.0.113.50
+
+  - name: below threshold
+    events:
+      - '{"action": "login-failure", "source": {"ip": "198.51.100.20"}, "user": {"name": "user1"}}'
+      - '{"action": "login-failure", "source": {"ip": "198.51.100.20"}, "user": {"name": "user1"}}'
+      - '{"action": "login-failure", "source": {"ip": "198.51.100.20"}, "user": {"name": "user1"}}'
+      - '{"action": "login-success", "source": {"ip": "198.51.100.20"}, "user": {"name": "user1"}}'
+    expect_alert: false
+
+  - name: different source IPs
+    events:
+      - '{"action": "login-failure", "source": {"ip": "192.0.2.10"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "192.0.2.10"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "192.0.2.10"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "192.0.2.10"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "192.0.2.10"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "192.0.2.10"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "192.0.2.10"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "192.0.2.10"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "192.0.2.10"}, "user": {"name": "admin"}}'
+      - '{"action": "login-failure", "source": {"ip": "192.0.2.10"}, "user": {"name": "admin"}}'
+      - '{"action": "login-success", "source": {"ip": "10.0.0.5"}, "user": {"name": "admin"}}'
+    expect_alert: false
+
+  - name: success without prior failures
+    events:
+      - '{"action": "login-success", "source": {"ip": "172.16.0.100"}, "user": {"name": "user2"}}'
+    expect_alert: false
+
+  - name: success before failures
+    events:
+      - '{"action": "login-success", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+      - '{"action": "login-failure", "source": {"ip": "203.0.200.50"}, "user": {"name": "user3"}}'
+    expect_alert: false

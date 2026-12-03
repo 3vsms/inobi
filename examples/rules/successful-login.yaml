@@ -1,0 +1,11 @@
+title: Successful login
+id: 1031
+description: A successful login event.
+level: info
+status: experimental
+type: event
+alert: false
+scopes: [auth]
+
+detection:
+  match: event.action == "login-success"

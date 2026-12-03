@@ -1,0 +1,27 @@
+rule_id: 104
+
+tests:
+  - name: honeypot user successful login
+    events:
+      - '{"action": "login-success", "user": {"name": "superadmin"}, "source": {"ip": "10.0.0.5"}}'
+    expect_alert: true
+
+  - name: honeypot user failed login
+    events:
+      - '{"action": "login-failure", "user": {"name": "superadmin"}, "source": {"ip": "10.0.0.5"}}'
+    expect_alert: true
+
+  - name: honeypot user case insensitive
+    events:
+      - '{"action": "login-success", "user": {"name": "SuperAdmin"}, "source": {"ip": "10.0.0.5"}}'
+    expect_alert: true
+
+  - name: regular user login
+    events:
+      - '{"action": "login-success", "user": {"name": "jsmith"}, "source": {"ip": "10.0.0.5"}}'
+    expect_alert: false
+
+  - name: regular user login failure
+    events:
+      - '{"action": "login-failure", "user": {"name": "admin"}, "source": {"ip": "10.0.0.5"}}'
+    expect_alert: false

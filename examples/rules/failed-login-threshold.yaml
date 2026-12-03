@@ -1,0 +1,15 @@
+title: Failed login threshold reached
+id: 1030
+description: 10+ failed logins from a single IP within 1 minute.
+level: info
+status: experimental
+type: event
+alert: false
+scopes: [auth]
+
+detection:
+  match: event.action == "login-failure"
+  extended_match:
+    - >
+      let failures = kvAdd(event.source.ip, 1, duration("1m")) | project("failure_count");
+      failures >= 10
