@@ -2,12 +2,8 @@ name: Documentation
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-    paths:
-      - "docs/**"
-      - "zensical.toml"
-      - "requirements.txt"
+    tags:
+      - "v*"
 permissions:
   contents: read
   pages: write
