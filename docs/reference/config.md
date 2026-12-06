@@ -96,7 +96,7 @@ input:
 | `brokers` | :material-check-circle:{ .req } | List of Kafka broker addresses |
 | `topic` | :material-check-circle:{ .req } | Kafka topic to consume from |
 | `consumer_group` | :material-check-circle:{ .req } | Consumer group ID |
-| `shared_group` |  | Set to `true` to let multiple instances share the consumer group and split the topic's partitions |
+| `shared_group` |  | Set to `true` to let multiple instances share the consumer group and split the topic's partitions. Otherwise, an instance stops consuming while another instance is in the group |
 | `kafka_version` | :material-check-circle:{ .req } | Kafka version (e.g., `2.0.0`, `3.0.0`). See [list](https://pkg.go.dev/github.com/IBM/sarama#pkg-variables)  |
 | `start_position` |  | `resume` (default) continues from the committed offset. `beginning` and `end` start from the oldest or newest offset. With `at-least-once` delivery, Inobi resumes from its last checkpoint, so `beginning` and `end` only apply when there is no checkpoint yet |
 | `tls` |  | TLS for broker connections. Same fields as the [socket output TLS](#tls_1) |
