@@ -240,6 +240,10 @@ func TestRestoreZone(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC).UnixNano()
 	localName, localOff := time.Unix(0, at).In(time.Local).Zone()
+	wantLocal := time.Local
+	if localName == "UTC" && localOff == 0 {
+		wantLocal = time.UTC
+	}
 	tests := []struct {
 		name string
 		meta WindowMeta
@@ -247,7 +251,7 @@ func TestRestoreZone(t *testing.T) {
 	}{
 		{"UTC", WindowMeta{Zone: "UTC"}, time.UTC},
 		{"unknown", WindowMeta{}, time.Local},
-		{"local", WindowMeta{MaxET: at, Zone: localName, ZoneOff: localOff}, time.Local},
+		{"local", WindowMeta{MaxET: at, Zone: localName, ZoneOff: localOff}, wantLocal},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
