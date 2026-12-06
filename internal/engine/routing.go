@@ -36,6 +36,8 @@ func route[T any](outlet streams.Outlet, router func(T) int, magnitude int) []st
 			dst := router(element.(T)) //nolint:forcetypeassert
 			if dst >= 0 && dst < magnitude {
 				flows[dst].In() <- element
+			} else {
+				release(element)
 			}
 		}
 		for i := range flows {

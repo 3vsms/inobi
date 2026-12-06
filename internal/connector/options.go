@@ -33,6 +33,12 @@ type options struct {
 
 	startupRetryAttempts int
 	startupRetryDelay    time.Duration
+
+	atLeastOnce  bool
+	drainTimeout time.Duration
+	checkpoints  Checkpoints
+
+	exclusive bool
 }
 
 // makeDefaultOptions returns an options with default values.
@@ -156,5 +162,27 @@ func WithStartupRetry(attempts int, delay time.Duration) Opt {
 	return func(o *options) {
 		o.startupRetryAttempts = attempts
 		o.startupRetryDelay = delay
+	}
+}
+
+// WithExclusiveGroup makes a Kafka source consume only while its consumer group
+// session has every partition of its topics. A session with fewer partitions
+// means another member holds the rest, such as one left by a crashed instance
+// until its session times out; the source then waits for the next rebalance.
+func WithExclusiveGroup() Opt {
+	return func(o *options) {
+		o.exclusive = true
+	}
+}
+
+// WithAtLeastOnce makes a Kafka source emit tracked messages (ack.Message),
+// and commit offsets only as checkpoints commit them: see KafkaSource.Pause.
+// When a partition is released, the source waits up to drainTimeout for its
+// in-flight messages, then for a checkpoint that includes them.
+func WithAtLeastOnce(drainTimeout time.Duration, checkpoints Checkpoints) Opt {
+	return func(o *options) {
+		o.atLeastOnce = true
+		o.drainTimeout = drainTimeout
+		o.checkpoints = checkpoints
 	}
 }

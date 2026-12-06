@@ -34,6 +34,8 @@ const (
 	sourceLinesDroppedTotal     = "inobi_source_lines_dropped_total"
 	lateEventsDroppedTotal      = "inobi_late_events_dropped_total"
 	stateLargeValuesTotal       = "inobi_state_large_values_total"
+	checkpointPauseSeconds      = "inobi_checkpoint_pause_seconds"
+	checkpointsFailedTotal      = "inobi_checkpoints_failed_total"
 )
 
 type metrics struct {
@@ -48,6 +50,8 @@ type metrics struct {
 	lateEventsDropped      *prometheus.CounterVec
 	kvOperations           *prometheus.CounterVec
 	stateLargeValues       *prometheus.CounterVec
+	checkpointPause        prometheus.Histogram
+	checkpointsFailed      prometheus.Counter
 
 	riskInvalidEntityValue *prometheus.CounterVec
 
@@ -134,6 +138,19 @@ func newMetrics(reg prometheus.Registerer) *metrics {
 				Help: "Total state values over 1 MB written to disk per rule",
 			},
 			[]string{"rule_id"},
+		),
+		checkpointPause: promauto.With(reg).NewHistogram(
+			prometheus.HistogramOpts{
+				Name:    checkpointPauseSeconds,
+				Help:    "How long each checkpoint paused intake, under at-least-once delivery",
+				Buckets: []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30},
+			},
+		),
+		checkpointsFailed: promauto.With(reg).NewCounter(
+			prometheus.CounterOpts{
+				Name: checkpointsFailedTotal,
+				Help: "Checkpoints that failed, under at-least-once delivery, such as while an output is failing",
+			},
 		),
 		riskInvalidEntityValue: promauto.With(reg).NewCounterVec(
 			prometheus.CounterOpts{

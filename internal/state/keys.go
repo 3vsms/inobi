@@ -15,6 +15,7 @@ import (
 // - r:<entity type>:<entity value>
 // - rl:<entity type>:<entity value>
 // - s:<source id>
+// - w:<rule id>:... (see window.go)
 // - m:<name>
 //
 // Every part except the last is escaped.
@@ -25,6 +26,7 @@ const (
 	NSRisk             = "r"
 	NSRiskAlertedLevel = "rl"
 	NSSource           = "s"
+	NSWindow           = "w"
 	NSMeta             = "m"
 )
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3vsms/inobi/internal/ack"
 	"github.com/3vsms/inobi/internal/config"
 	"github.com/3vsms/inobi/internal/connector"
 	"github.com/3vsms/inobi/internal/streams"
@@ -27,8 +28,9 @@ func (de *DetectionEngine) newFilterMarshalers() []streams.Flow {
 
 func (de *DetectionEngine) newFilterMarshaler(output config.OutputConfig) streams.Flow {
 	indent := output.Indent
-	return flow.NewFlatMap(func(msg sinkMessage) []string {
+	return flow.NewFlatMap(func(msg sinkMessage) []any {
 		if !output.Accepts(msg.Type) {
+			msg.ack.Done()
 			return nil
 		}
 		var (
@@ -51,9 +53,13 @@ func (de *DetectionEngine) newFilterMarshaler(output config.OutputConfig) stream
 		}
 		if err != nil {
 			de.Logger.Error("error marshaling JSON", "type", msg.Type)
+			msg.ack.Done()
 			return nil
 		}
-		return []string{string(jsonBytes)}
+		if id := msg.id(); msg.ack != nil || id != "" {
+			return []any{ack.Payload{Value: string(jsonBytes), Key: id, Handle: msg.ack}}
+		}
+		return []any{string(jsonBytes)}
 	}, 1)
 }
 
@@ -199,6 +205,10 @@ func (de *DetectionEngine) newKafkaSink(ctx context.Context, cfg *config.KafkaOu
 	}
 	s.Producer.Timeout = 5 * time.Second
 	s.Producer.RequiredAcks = sarama.WaitForAll
+	if de.config.AtLeastOnce() {
+		s.Producer.Idempotent = true
+		s.Net.MaxOpenRequests = 1
+	}
 	if err := applyKafkaAuth(s, cfg.TLS, cfg.Auth); err != nil {
 		return nil, err
 	}

@@ -32,7 +32,7 @@ func TestSources(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { db.Close() }) //nolint:errcheck
 			if tt.raw != nil {
-				require.NoError(t, db.bdb.Update(func(txn *badger.Txn) error {
+				require.NoError(t, db.updateAt([][]byte{sourceKey("file:/x")}, func(txn *badger.Txn) error {
 					return txn.Set(sourceKey("file:/x"), tt.raw)
 				}))
 			}

@@ -11,8 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/3vsms/inobi/internal/streams"
-	"github.com/3vsms/inobi/internal/streams/flow"
 	"github.com/oschwald/geoip2-golang/v2"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -21,6 +19,8 @@ import (
 	"github.com/3vsms/inobi/internal/ruleset"
 	"github.com/3vsms/inobi/internal/scopeset"
 	"github.com/3vsms/inobi/internal/state"
+	"github.com/3vsms/inobi/internal/streams"
+	"github.com/3vsms/inobi/internal/streams/flow"
 	"github.com/3vsms/inobi/udf"
 )
 
@@ -29,6 +29,11 @@ type DetectionEngine struct {
 	compositePartsByRule map[ruleset.RuleID][]*engineRule
 	compositeEngineRules map[ruleset.RuleID][]engineRule
 	rules                map[ruleset.RuleID]*ruleset.Rule
+
+	// inputQuiet reports whether a checkpointed source has nothing more to read
+	inputQuiet func() bool
+	// checkpointer checkpoints state with Kafka offsets under at-least-once delivery
+	checkpointer *checkpointer
 
 	scopeRouter       *scopeset.Router
 	activeScopeSet    map[string]struct{}
@@ -83,6 +88,7 @@ func NewDetectionEngine(cfg config.Config, rules map[ruleset.RuleID]*ruleset.Rul
 		Dir:           cfg.State.Directory,
 		InMemory:      cfg.State.InMemory,
 		FlushInterval: cfg.State.FlushInterval,
+		ManualCommit:  cfg.AtLeastOnce(),
 		Logger:        logger.Logger,
 		Operations:    metrics.kvOperations,
 		LargeValues:   metrics.stateLargeValues,
@@ -203,16 +209,30 @@ func (de *DetectionEngine) RunWithSourceSinks(lc *Lifecycle, source streams.Sour
 	if err != nil {
 		return err
 	}
+	ps, checkpoints := source.(pausableSource)
+	checkpoints = checkpoints && de.checkpointer != nil
+	if checkpoints {
+		de.inputQuiet = ps.CaughtUp
+	}
 	match := de.buildMatchPipeline(ingest)
-	aggregation := de.buildAggregationPipeline(match[routeAgg])
+	aggregation, err := de.buildAggregationPipeline(match[routeAgg])
+	if err != nil {
+		return err
+	}
 	merged := flow.Merge(match[routeEvent], aggregation)
 	nonComposite, composite := de.buildCompositePipeline(merged)
 	output := flow.Merge(nonComposite, composite)
 	alert := de.buildAlertPipeline(output)
 	var pipeline sync.WaitGroup
 	de.buildSinkPipeline(lc, &pipeline, alert, sinks)
+	if checkpoints {
+		go de.checkpointer.run(ps)
+	}
 
 	pipeline.Wait()
+	if checkpoints {
+		de.checkpointer.halt()
+	}
 	stopServices()
 	services.Wait()
 	de.Logger.Operational("engine stopped", "pid", os.Getpid())

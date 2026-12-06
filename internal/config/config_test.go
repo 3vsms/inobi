@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IBM/sarama"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -416,6 +417,63 @@ func TestInputStartPosition(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got.Input.StartPosition)
+		})
+	}
+}
+
+func TestValidateDelivery(t *testing.T) {
+	t.Parallel()
+	kafkaOut := OutputConfig{Type: OutputKafka}
+	tests := []struct {
+		name    string
+		cfg     Config
+		want    Delivery
+		wantErr string
+	}{
+		{"defaults to at-most-once", Config{Input: InputConfig{Type: InputFile}}, DeliveryAtMostOnce, ""},
+		{"kafka to kafka", Config{
+			Delivery: DeliveryAtLeastOnce,
+			Input:    InputConfig{Type: InputKafka},
+			Outputs:  []OutputConfig{kafkaOut, kafkaOut},
+		}, DeliveryAtLeastOnce, ""},
+		{"file input", Config{
+			Delivery: DeliveryAtLeastOnce,
+			Input:    InputConfig{Type: InputFile},
+			Outputs:  []OutputConfig{kafkaOut},
+		}, "", "requires a kafka input"},
+		{"http output", Config{
+			Delivery: DeliveryAtLeastOnce,
+			Input:    InputConfig{Type: InputKafka},
+			Outputs:  []OutputConfig{kafkaOut, {Type: OutputHTTP}},
+		}, "", "output 1: delivery \"at-least-once\" supports only kafka outputs"},
+		{"old kafka version", Config{
+			Delivery: DeliveryAtLeastOnce,
+			Input:    InputConfig{Type: InputKafka},
+			Outputs:  []OutputConfig{{Type: OutputKafka, Kafka: &KafkaOutputConfig{KafkaVersion: sarama.V0_10_2_0}}},
+		}, "", "kafka_version 0.11.0"},
+		{"drop buffer", Config{
+			Delivery: DeliveryAtLeastOnce,
+			Input:    InputConfig{Type: InputKafka},
+			Outputs:  []OutputConfig{{Type: OutputKafka, BufferMode: BufferDrop}},
+		}, "", "buffer_mode \"drop\""},
+		{"discarding throttle", Config{
+			Delivery: DeliveryAtLeastOnce,
+			Input: InputConfig{Type: InputKafka, Throttle: ThrottleConfig{
+				Enabled: true, Mode: ThrottleDiscard,
+			}},
+			Outputs: []OutputConfig{kafkaOut},
+		}, "", "throttle mode \"discard\""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := validateDelivery(&tt.cfg)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, tt.cfg.Delivery)
 		})
 	}
 }

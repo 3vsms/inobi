@@ -8,9 +8,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/expr-lang/expr/vm"
+
 	"github.com/3vsms/inobi/internal/maputil"
 	"github.com/3vsms/inobi/internal/ruleset"
-	"github.com/expr-lang/expr/vm"
 )
 
 func (de *DetectionEngine) evalMatchDirect(e event) []event {
@@ -43,7 +44,11 @@ func (de *DetectionEngine) doEvalMatch(e event, matchRules []engineRule) []event
 			continue
 		}
 		if matched {
-			events = append(events, event{data: e.data, scope: e.scope, rule: er, seq: e.seq})
+			ev := event{data: e.data, scope: e.scope, rule: er, seq: e.seq}
+			if er.ruleType == ruleset.TypeAggregation && de.checkpointer != nil {
+				ev.raw = e.raw
+			}
+			events = append(events, ev)
 		}
 	}
 	return events

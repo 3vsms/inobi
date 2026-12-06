@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +31,7 @@ var (
 	ErrFormatVersion = errors.New("unsupported state format version")
 	ErrNotExist      = errors.New("no state database")
 	ErrInUse         = errors.New("state directory in use, ensure inobi is not running")
+	ErrRepaired      = errors.New("an empty memtable left by a crash was repaired; start again")
 )
 
 const (
@@ -44,9 +47,14 @@ type Options struct {
 	InMemory      bool
 	SyncWrites    bool
 	FlushInterval time.Duration
-	Logger        *slog.Logger
-	Operations    *prometheus.CounterVec // Has "operation" and "status" labels.
-	LargeValues   *prometheus.CounterVec // Has a "rule_id" label.
+
+	ManualCommit bool
+	Logger       *slog.Logger
+	Operations   *prometheus.CounterVec // Has "operation" and "status" labels.
+	LargeValues  *prometheus.CounterVec // Has a "rule_id" label.
+
+	stripeLimit int
+	badgerOpts  func(badger.Options) badger.Options
 }
 
 type DB struct {
@@ -63,10 +71,14 @@ type DB struct {
 	kvCache          *cache[[]byte]
 	caches           []flushable
 
-	flushMu     sync.Mutex
-	stopFlusher chan struct{}
-	flusherDone chan struct{}
-	closeOnce   sync.Once
+	ckpt         checkpoints
+	manualCommit bool
+	syncLogs     func() error
+	flushMu      sync.Mutex // serializes checkpoints
+	commitMu     sync.Mutex
+	stopFlusher  chan struct{}
+	flusherDone  chan struct{}
+	closeOnce    sync.Once
 }
 
 type ops struct {
@@ -75,7 +87,7 @@ type ops struct {
 	riskContribute, riskRead                    *op
 	riskLevelGet, riskLevelSet, riskLevelDelete *op
 	sourceLoad, sourceSave                      *op
-	flush                                       *op
+	flush, commit                               *op
 }
 
 func Open(opts Options) (*DB, error) {
@@ -94,8 +106,20 @@ func Open(opts Options) (*DB, error) {
 		bopts = badger.DefaultOptions(opts.Dir)
 		bopts.SyncWrites = opts.SyncWrites
 	}
+	if opts.badgerOpts != nil {
+		bopts = opts.badgerOpts(bopts)
+	}
+
+	bopts = bopts.WithDetectConflicts(false)
 	bopts.Logger = nil
-	bdb, err := badger.Open(bopts)
+	bdb, err := badger.OpenManaged(bopts)
+	if err != nil && strings.Contains(err.Error(), "while opening memtables") &&
+		strings.HasSuffix(err.Error(), "Create a new file") {
+		if runtime.GOOS == "windows" {
+			return nil, fmt.Errorf("%w (%s)", ErrRepaired, opts.Dir)
+		}
+		bdb, err = badger.OpenManaged(bopts)
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "Another process is using this Badger database") {
 			return nil, fmt.Errorf("%w (%s)", ErrInUse, opts.Dir)
@@ -104,6 +128,8 @@ func Open(opts Options) (*DB, error) {
 	}
 	db := &DB{
 		bdb:              bdb,
+		manualCommit:     opts.ManualCommit,
+		syncLogs:         bdb.Sync,
 		logger:           opts.Logger,
 		ops:              opts.Operations,
 		largeValues:      opts.LargeValues,
@@ -115,6 +141,9 @@ func Open(opts Options) (*DB, error) {
 		flusherDone:      make(chan struct{}),
 	}
 	db.caches = []flushable{db.compositeCache, db.etCompositeCache, db.timeoutCache, db.kvCache}
+	if opts.stripeLimit > 0 {
+		db.kvCache.stripeLimit = opts.stripeLimit
+	}
 	if db.logger == nil {
 		db.logger = slog.New(slog.DiscardHandler)
 	}
@@ -136,6 +165,17 @@ func Open(opts Options) (*DB, error) {
 		sourceLoad:      db.newOp("source_load"),
 		sourceSave:      db.newOp("source_save"),
 		flush:           db.newOp("flush"),
+		commit:          db.newOp("commit"),
+	}
+	db.ckpt.seed = maphash.MakeSeed()
+	stats, err := db.restore()
+	if err != nil {
+		_ = bdb.Close()
+		return nil, fmt.Errorf("restoring state checkpoint: %w", err)
+	}
+	if stats.Undone > 0 {
+		db.logger.Info("state: returned to the last committed checkpoint",
+			"checkpoint", stats.Committed, "undone_keys", stats.Undone)
 	}
 	if err := db.checkVersion(); err != nil {
 		_ = bdb.Close()
@@ -145,12 +185,16 @@ func Open(opts Options) (*DB, error) {
 	if interval <= 0 {
 		interval = DefaultFlushInterval
 	}
-	go db.runFlusher(interval)
+	if db.manualCommit {
+		close(db.flusherDone)
+	} else {
+		go db.runFlusher(interval)
+	}
 	return db, nil
 }
 
 func (db *DB) checkVersion() error {
-	return db.bdb.Update(func(txn *badger.Txn) error {
+	return db.updateAt(nil, func(txn *badger.Txn) error {
 		item, err := txn.Get(versionKey)
 		if errors.Is(err, badger.ErrKeyNotFound) {
 			return txn.Set(versionKey, binary.AppendUvarint(nil, FormatVersion))
@@ -239,21 +283,6 @@ func (db *DB) record(o *op, key []byte, err error) error {
 	return nil
 }
 
-func (db *DB) update(o *op, key []byte, fn func(*badger.Txn) error) error {
-	var err error
-	for {
-		err = db.bdb.Update(fn)
-		if !errors.Is(err, badger.ErrConflict) {
-			break
-		}
-	}
-	return db.record(o, key, err)
-}
-
-func (db *DB) view(o *op, key []byte, fn func(*badger.Txn) error) error {
-	return db.record(o, key, db.bdb.View(fn))
-}
-
 // getJSON treats a value that does not decode as missing.
 func getJSON[T any](txn *badger.Txn, key []byte, v *T) (bool, error) {
 	item, err := txn.Get(key)
@@ -294,9 +323,8 @@ const (
 	remove
 )
 
-// fn may run more than once on transaction conflicts, so it must reset anything it sets outside v.
 func modify[T any](db *DB, o *op, key []byte, fn func(v *T, found bool) (action, time.Duration)) error {
-	return db.update(o, key, func(txn *badger.Txn) error {
+	return db.update(o, [][]byte{key}, func(txn *badger.Txn) error {
 		var v T
 		found, err := getJSON(txn, key, &v)
 		if err != nil {

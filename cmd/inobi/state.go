@@ -31,7 +31,7 @@ type StateCmd struct {
 
 type stateFilter struct {
 	Rule *int     `help:"Only state of this rule."`
-	Kind []string `help:"Only these kinds: kv, composite, timeout, risk, source." enum:"kv,composite,timeout,risk,source" sep:","`
+	Kind []string `help:"Only these kinds: kv, composite, timeout, risk, source, window." enum:"kv,composite,timeout,risk,source,window" sep:","`
 }
 
 func (f stateFilter) filter() state.Filter {

@@ -21,23 +21,29 @@ type timeoutParams struct {
 func (de *DetectionEngine) newAlerter() streams.Flow {
 	return flow.NewMap(func(e event) alert {
 		now := time.Now()
+		pos := e.position()
 		a := alert{
 			Rule:      de.rules[e.rule.id],
 			Event:     e.data,
 			Timestamp: now.Format(time.RFC3339),
+			origin:    pos,
+			ack:       e.ack,
 		}
 		if e.window != nil {
+			a.ID = e.window.id
 			a.Window = &alertWindow{
 				Start: e.window.start.Format(time.RFC3339),
 				End:   e.window.end.Format(time.RFC3339),
 			}
+		} else if pos != "" {
+			a.ID = outputID(idKindAlert, e.rule.id, pos)
 		}
 		return a
 	}, 1)
 }
 
 func (de *DetectionEngine) newSuppressor() streams.Flow {
-	return flow.NewFlatMap(func(msg sinkMessage) []sinkMessage {
+	return trackedFlatMap(func(msg sinkMessage) []sinkMessage {
 		if msg.Type != config.EventTypeAlerts {
 			return []sinkMessage{msg}
 		}

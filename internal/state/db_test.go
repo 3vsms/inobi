@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -243,4 +244,33 @@ func TestLargeValueMetric(t *testing.T) {
 		require.NoError(t, large.WithLabelValues(rid).Write(&m))
 		assert.InDelta(t, want, m.GetCounter().GetValue(), 0, "rule %s", rid)
 	}
+}
+
+func TestOpenAfterEmptyMemtable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	windows := runtime.GOOS == "windows"
+	if windows {
+		var err error
+		dir, err = os.MkdirTemp("", "inobi-empty-memtable")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	}
+	db, err := Open(Options{Dir: dir})
+	require.NoError(t, err)
+	require.NoError(t, db.KV(1).Set("k", "v", time.Hour))
+	require.NoError(t, db.Close())
+	empty := filepath.Join(dir, "00099.mem")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+
+	db, err = Open(Options{Dir: dir})
+	if windows {
+		require.ErrorIs(t, err, ErrRepaired)
+		return
+	}
+	require.NoError(t, err)
+	defer db.Close() //nolint:errcheck
+	v, err := db.KV(1).Get("k")
+	require.NoError(t, err)
+	assert.Equal(t, "v", v)
 }

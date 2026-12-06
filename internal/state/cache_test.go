@@ -240,7 +240,7 @@ func TestCachedModifyMatchesBadgerExpiry(t *testing.T) {
 	require.NoError(t, db.Flush())
 
 	var badgerExp uint64
-	require.NoError(t, db.bdb.View(func(txn *badger.Txn) error {
+	require.NoError(t, db.read(func(txn *badger.Txn) error {
 		item, err := txn.Get(key)
 		if err != nil {
 			return err
@@ -388,4 +388,9 @@ func TestCachedModifyConcurrent(t *testing.T) {
 		assert.Equal(t, v, e.v)
 		assert.False(t, e.dirty)
 	}
+}
+
+func (c *cache[T]) pending() []flushItem {
+	_, encode := c.cut()
+	return encode()
 }

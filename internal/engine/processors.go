@@ -3,7 +3,9 @@ package engine
 import (
 	"log/slog"
 	"strconv"
+	"time"
 
+	"github.com/3vsms/inobi/internal/ack"
 	"github.com/3vsms/inobi/internal/connector"
 	"github.com/3vsms/inobi/internal/maputil"
 	"github.com/3vsms/inobi/internal/state"
@@ -22,7 +24,7 @@ func (de *DetectionEngine) newParser(parallelism int) streams.Flow {
 		route = de.scopeRouter.Route
 	}
 	activeScopes := de.activeScopeSet
-	return flow.NewFlatMap(func(raw string) []event {
+	parse := func(raw string) []event {
 		de.metrics.eventsProcessed.Inc()
 		var scope string
 		if route != nil {
@@ -40,7 +42,19 @@ func (de *DetectionEngine) newParser(parallelism int) streams.Flow {
 			}
 			return nil
 		}
-		return []event{{data: parsed, scope: scope, seq: de.eventSeq.Add(1)}}
+		return []event{{data: parsed, raw: raw, scope: scope, seq: de.eventSeq.Add(1)}}
+	}
+	return flow.NewFlatMap(func(in any) []event {
+		m, ok := in.(ack.Message)
+		if !ok {
+			return parse(in.(string)) //nolint:forcetypeassert
+		}
+		out := parse(m.Value)
+		for i := range out {
+			out[i].ack = m.Handle
+		}
+		m.Handle.Fork(len(out))
+		return out
 	}, parallelism)
 }
 
@@ -49,7 +63,7 @@ func (de *DetectionEngine) newMatcher(parallelism int) streams.Flow {
 	if de.scopeRouter != nil {
 		evalFn = de.evalMatchWithRouting
 	}
-	return flow.NewFlatMap(func(e event) []event {
+	return trackedFlatMap(func(e event) []event {
 		if len(e.data) == 0 {
 			return nil
 		}
@@ -58,16 +72,19 @@ func (de *DetectionEngine) newMatcher(parallelism int) streams.Flow {
 }
 
 func (de *DetectionEngine) newExtMatcher(parallelism int) streams.Flow {
-	return flow.NewFlatMap(func(e event) []event {
+	return trackedFlatMap(func(e event) []event {
 		return de.evalExtMatch(e)
 	}, parallelism)
 }
 
 func (de *DetectionEngine) newAggregator() streams.Flow {
 	return flow.NewFlatMap(func(w connector.WindowOutput[event]) []event {
-		wb := &windowBounds{start: w.Start, end: w.End}
 		results := make([]event, 0, len(w.Groups))
-		for _, events := range w.Groups {
+		var start, end string
+		if de.config.AtLeastOnce() {
+			start, end = w.Start.UTC().Format(time.RFC3339Nano), w.End.UTC().Format(time.RFC3339Nano)
+		}
+		for groupKey, events := range w.Groups {
 			rule := events[0].rule
 			group := make([]map[string]any, len(events))
 			var seq int64
@@ -103,15 +120,20 @@ func (de *DetectionEngine) newAggregator() streams.Flow {
 					maputil.GetNestedField(group[0], fields),
 				)
 			}
-			results = append(results, event{data: projections, rule: rule, seq: seq, window: wb})
+			wb := &windowBounds{start: w.Start, end: w.End}
+			if start != "" {
+				wb.id = outputID(idKindWindow, rule.id, groupKey, start, end)
+			}
+			results = append(results, event{data: projections, rule: rule, seq: seq, window: wb, ack: w.Handle})
 		}
+		w.Handle.Fork(len(results))
 		return results
 	}, 1)
 }
 
 func (de *DetectionEngine) newCompositeEvaluator() streams.Flow {
 	eventTimeExtractor := de.newEventTimeExtractor()
-	return flow.NewFlatMap(func(e event) []event {
+	return trackedFlatMap(func(e event) []event {
 		var result []state.CompositeItem
 		var err error
 
@@ -156,12 +178,12 @@ func (de *DetectionEngine) newCompositeEvaluator() streams.Flow {
 			tmp["data"] = result[i].Event
 			res[field] = tmp
 		}
-		return []event{{data: res, rule: e.rule}}
+		return []event{{data: res, rule: e.rule, origin: e.position()}}
 	}, 1)
 }
 
 func (de *DetectionEngine) newCompositeDuplicator() streams.Flow {
-	return flow.NewFlatMap(func(e event) []event {
+	return trackedFlatMap(func(e event) []event {
 		parts := de.compositePartsByRule[e.rule.id]
 		if len(parts) == 0 {
 			return []event{e}
@@ -169,7 +191,7 @@ func (de *DetectionEngine) newCompositeDuplicator() streams.Flow {
 		results := make([]event, 1, 1+len(parts))
 		results[0] = e
 		for _, part := range parts {
-			results = append(results, event{data: e.data, scope: e.scope, rule: part, seq: e.seq})
+			results = append(results, event{data: e.data, scope: e.scope, rule: part, seq: e.seq, origin: e.position()})
 		}
 		return results
 	}, 1)
