@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/IBM/sarama"
+
 	"github.com/3vsms/inobi/internal/loader"
 )
 
@@ -43,6 +45,18 @@ type Config struct {
 	GeoIP           GeoIPConfig       `yaml:"geoip" json:"geoip,omitzero"`
 	Risk            *RiskConfig       `yaml:"risk" json:"risk,omitempty"`
 	ShutdownTimeout time.Duration     `yaml:"shutdown_timeout" json:"shutdown_timeout,omitempty" validate:"gte=0"`
+	Delivery        Delivery          `yaml:"delivery" json:"delivery,omitempty" validate:"omitempty,oneof=at-most-once at-least-once"`
+}
+
+type Delivery string
+
+const (
+	DeliveryAtMostOnce  Delivery = "at-most-once"
+	DeliveryAtLeastOnce Delivery = "at-least-once"
+)
+
+func (c *Config) AtLeastOnce() bool {
+	return c.Delivery == DeliveryAtLeastOnce
 }
 
 type FunctionsConfig struct {
@@ -149,6 +163,9 @@ func LoadConfig(path string) (Config, error) {
 	if err := validateRiskConfig(cfg.Risk); err != nil {
 		return Config{}, fmt.Errorf("failed to load config: %w", err)
 	}
+	if err := validateDelivery(&cfg); err != nil {
+		return Config{}, fmt.Errorf("failed to load config: %w", err)
+	}
 	return cfg, nil
 }
 
@@ -211,6 +228,34 @@ func validateConcurrency(cc *ConcurrencyConfig) error {
 	}
 	if *cc.CompositeWorkers <= 0 {
 		return errors.New("composite_workers must be greater than 0")
+	}
+	return nil
+}
+
+func validateDelivery(cfg *Config) error {
+	if cfg.Delivery == "" {
+		cfg.Delivery = DeliveryAtMostOnce
+	}
+	if !cfg.AtLeastOnce() {
+		return nil
+	}
+	if cfg.Input.Type != InputKafka {
+		return fmt.Errorf("delivery %q requires a kafka input", cfg.Delivery)
+	}
+	if cfg.Input.Throttle.Enabled && cfg.Input.Throttle.Mode == ThrottleDiscard {
+		return fmt.Errorf("delivery %q cannot be combined with throttle mode %q", cfg.Delivery, ThrottleDiscard)
+	}
+	for i := range cfg.Outputs {
+		o := &cfg.Outputs[i]
+		if o.Type != OutputKafka {
+			return fmt.Errorf("output %d: delivery %q supports only kafka outputs", i, cfg.Delivery)
+		}
+		if o.Kafka != nil && !o.Kafka.KafkaVersion.IsAtLeast(sarama.V0_11_0_0) {
+			return fmt.Errorf("output %d: delivery %q requires kafka_version 0.11.0 or later", i, cfg.Delivery)
+		}
+		if o.EffectiveBufferMode() == BufferDrop {
+			return fmt.Errorf("output %d: delivery %q cannot be combined with buffer_mode %q", i, cfg.Delivery, BufferDrop)
+		}
 	}
 	return nil
 }

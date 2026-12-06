@@ -20,7 +20,7 @@ func newTestDB(t *testing.T) *DB {
 // rawSet writes a value at a full key, bypassing the stores.
 func rawSet(t *testing.T, db *DB, key string, value []byte) {
 	t.Helper()
-	require.NoError(t, db.bdb.Update(func(txn *badger.Txn) error {
+	require.NoError(t, db.updateAt([][]byte{[]byte(key)}, func(txn *badger.Txn) error {
 		return txn.Set([]byte(key), value)
 	}))
 }
@@ -252,7 +252,7 @@ func TestKVZeroTTLNeverExpires(t *testing.T) {
 				assert.InDelta(t, 5.0, total, 0)
 			}
 			require.NoError(t, db.Flush())
-			require.NoError(t, db.bdb.View(func(txn *badger.Txn) error {
+			require.NoError(t, db.read(func(txn *badger.Txn) error {
 				item, err := txn.Get([]byte("h:1:k"))
 				if err != nil {
 					return err

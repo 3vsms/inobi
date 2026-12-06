@@ -21,9 +21,10 @@ const (
 	KindTimeout   Kind = "timeout"
 	KindRisk      Kind = "risk"
 	KindSource    Kind = "source"
+	KindWindow    Kind = "window"
 )
 
-var Kinds = []Kind{KindKV, KindComposite, KindTimeout, KindRisk, KindSource}
+var Kinds = []Kind{KindKV, KindComposite, KindTimeout, KindRisk, KindSource, KindWindow}
 
 var kindNamespaces = map[Kind][]string{
 	KindKV:        {NSKV},
@@ -31,10 +32,11 @@ var kindNamespaces = map[Kind][]string{
 	KindTimeout:   {NSTimeout},
 	KindRisk:      {NSRisk, NSRiskAlertedLevel},
 	KindSource:    {NSSource},
+	KindWindow:    {NSWindow},
 }
 
 func (k Kind) RuleScoped() bool {
-	return k == KindKV || k == KindComposite || k == KindTimeout
+	return k == KindKV || k == KindComposite || k == KindTimeout || k == KindWindow
 }
 
 func kindOf(ns string) (Kind, bool) {
@@ -57,7 +59,7 @@ func (f Filter) prefixes() ([][]byte, error) {
 	if len(kinds) == 0 {
 		kinds = Kinds
 		if f.RuleID != nil {
-			kinds = []Kind{KindKV, KindComposite, KindTimeout}
+			kinds = []Kind{KindKV, KindComposite, KindTimeout, KindWindow}
 		}
 	}
 	var pfxs [][]byte
@@ -167,7 +169,7 @@ func (db *DB) deleteKeys(keys [][]byte) error {
 		n := min(len(keys), batchSize)
 		batch := keys[:n]
 		keys = keys[n:]
-		err := db.update(db.op.delete, nil, func(txn *badger.Txn) error {
+		err := db.update(db.op.delete, batch, func(txn *badger.Txn) error {
 			for _, k := range batch {
 				if err := txn.Delete(k); err != nil {
 					return err
@@ -193,7 +195,7 @@ func (db *DB) iterate(filter Filter, withValues bool, fn func(Entry) error) erro
 	if err := db.Flush(); err != nil {
 		return err
 	}
-	err = db.bdb.View(func(txn *badger.Txn) error {
+	err = db.read(func(txn *badger.Txn) error {
 		iter := txn.NewIterator(badger.DefaultIteratorOptions)
 		defer iter.Close()
 		for _, pfx := range prefixes {

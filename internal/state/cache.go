@@ -1,6 +1,7 @@
 package state
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"hash/maphash"
@@ -30,9 +31,11 @@ const (
 // Values are modified in place. They are cloned only while a flush is encoding
 // them outside the stripe lock (see cacheEntry.shared).
 type cache[T any] struct {
-	stripes [cacheStripes]cacheStripe[T]
-	seed    maphash.Seed
-	codec   codec[T]
+	stripes     [cacheStripes]cacheStripe[T]
+	seed        maphash.Seed
+	codec       codec[T]
+	stripeLimit int
+	lastSnap    int // size of the last snapshot
 }
 
 type codec[T any] struct {
@@ -65,6 +68,7 @@ var rawCodec = codec[[]byte]{
 type cacheStripe[T any] struct {
 	mu        sync.Mutex
 	entries   map[string]cacheEntry[T]
+	listed    []string
 	ver       uint64
 	lastSweep time.Time
 }
@@ -76,10 +80,11 @@ type cacheEntry[T any] struct {
 	dirty     bool
 	deleted   bool
 	shared    bool
+	listed    bool
 }
 
 func newCache[T any](c codec[T]) *cache[T] {
-	ch := &cache[T]{seed: maphash.MakeSeed(), codec: c}
+	ch := &cache[T]{seed: maphash.MakeSeed(), codec: c, stripeLimit: cacheMaxEntries / cacheStripes}
 	for i := range ch.stripes {
 		ch.stripes[i].entries = make(map[string]cacheEntry[T])
 	}
@@ -103,6 +108,7 @@ func (c *cache[T]) reset() {
 		s := &c.stripes[i]
 		s.mu.Lock()
 		clear(s.entries)
+		s.listed = s.listed[:0]
 		s.mu.Unlock()
 	}
 }
@@ -111,14 +117,24 @@ func (e cacheEntry[T]) expired(now time.Time) bool {
 	return e.expiresAt != 0 && e.expiresAt <= uint64(now.Unix()) //nolint:gosec // Unix time is positive
 }
 
-func (s *cacheStripe[T]) hasRoom() bool {
-	return len(s.entries) < cacheMaxEntries/cacheStripes
+func (s *cacheStripe[T]) hasRoom(limit int) bool {
+	return len(s.entries) < limit
 }
 
 func (s *cacheStripe[T]) set(k string, e cacheEntry[T]) {
 	s.ver++
 	e.ver = s.ver
+	if prev, ok := s.entries[k]; ok && prev.listed {
+		e.listed = true
+	} else if e.dirty {
+		s.list(k, &e)
+	}
 	s.entries[k] = e
+}
+
+func (s *cacheStripe[T]) list(k string, e *cacheEntry[T]) {
+	s.listed = append(s.listed, k)
+	e.listed = true
 }
 
 // sweep drops expired entries that are already stored.
@@ -185,7 +201,7 @@ func cachedModify[T any](db *DB, c *cache[T], o *op, key []byte,
 		if e.shared {
 			v = c.codec.clone(v)
 		}
-	case !s.hasRoom() && !s.evictClean():
+	case !s.hasRoom(c.stripeLimit) && !s.evictClean():
 		// Every entry is waiting to be flushed.
 		return directModify(db, c.codec, o, key, fn)
 	default:
@@ -217,7 +233,7 @@ func cachedModify[T any](db *DB, c *cache[T], o *op, key []byte,
 
 func directModify[T any](db *DB, cd codec[T], o *op, key []byte,
 	fn func(v *T, found bool) (action, time.Duration)) error {
-	return db.update(o, key, func(txn *badger.Txn) error {
+	return db.update(o, [][]byte{key}, func(txn *badger.Txn) error {
 		var (
 			v     T
 			found bool
@@ -255,7 +271,7 @@ func directModify[T any](db *DB, cd codec[T], o *op, key []byte,
 }
 
 func load[T any](db *DB, cd codec[T], key []byte) (v T, found bool, expiresAt uint64, err error) {
-	err = db.bdb.View(func(txn *badger.Txn) error {
+	err = db.read(func(txn *badger.Txn) error {
 		item, err := txn.Get(key)
 		if errors.Is(err, badger.ErrKeyNotFound) {
 			return nil
@@ -285,57 +301,70 @@ type flushItem struct {
 }
 
 type flushable interface {
-	pending() []flushItem
+	cut() (n int, encode func() []flushItem)
 	settle(items []flushItem, stored bool)
 	reset()
 }
 
 type cacheSnap[T any] struct {
-	item flushItem
-	v    T
+	key       string
+	v         T
+	expiresAt uint64
+	ver       uint64
+	stripe    int32
+	deleted   bool
 }
 
-func (c *cache[T]) pending() []flushItem {
+func (c *cache[T]) cut() (int, func() []flushItem) {
 	snaps := c.snapshot()
-	items := make([]flushItem, len(snaps))
-	for i := range snaps {
-		items[i] = snaps[i].item
-		if !items[i].deleted {
-			items[i].data, items[i].encodeErr = c.codec.encode(snaps[i].v)
+	return len(snaps), func() []flushItem {
+		items := make([]flushItem, len(snaps))
+		for i := range snaps {
+			sn := &snaps[i]
+			items[i] = flushItem{key: []byte(sn.key), expiresAt: sn.expiresAt, deleted: sn.deleted,
+				stripe: int(sn.stripe), ver: sn.ver}
+			if !sn.deleted {
+				items[i].data, items[i].encodeErr = c.codec.encode(sn.v)
+			}
 		}
+		c.release(snaps)
+		return items
 	}
-	c.release(snaps)
-	return items
 }
 
 func (c *cache[T]) snapshot() []cacheSnap[T] {
-	var snaps []cacheSnap[T]
+	snaps := make([]cacheSnap[T], 0, c.lastSnap+c.lastSnap/4)
 	for i := range c.stripes {
 		s := &c.stripes[i]
 		s.mu.Lock()
-		for k, e := range s.entries {
-			if !e.dirty {
+		for _, k := range s.listed {
+			e, ok := s.entries[k]
+			if !ok || !e.listed {
 				continue
 			}
-			it := flushItem{key: []byte(k), expiresAt: e.expiresAt, deleted: e.deleted, stripe: i, ver: e.ver}
-			snaps = append(snaps, cacheSnap[T]{item: it, v: e.v})
+			e.listed = false
+			snaps = append(snaps, cacheSnap[T]{key: k, v: e.v, expiresAt: e.expiresAt, ver: e.ver,
+				stripe: int32(i), deleted: e.deleted}) //nolint:gosec // i < cacheStripes
 			if !e.deleted {
 				e.shared = true
-				s.entries[k] = e
 			}
+			s.entries[k] = e
 		}
+		clear(s.listed)
+		s.listed = s.listed[:0]
 		s.mu.Unlock()
 	}
+	c.lastSnap = len(snaps)
 	return snaps
 }
 
 func (c *cache[T]) release(snaps []cacheSnap[T]) {
 	for i := 0; i < len(snaps); {
-		s := &c.stripes[snaps[i].item.stripe]
+		s := &c.stripes[snaps[i].stripe]
 		s.mu.Lock()
-		for ; i < len(snaps) && &c.stripes[snaps[i].item.stripe] == s; i++ {
-			k := string(snaps[i].item.key)
-			if e, ok := s.entries[k]; ok && e.ver == snaps[i].item.ver {
+		for ; i < len(snaps) && &c.stripes[snaps[i].stripe] == s; i++ {
+			k := snaps[i].key
+			if e, ok := s.entries[k]; ok && e.ver == snaps[i].ver {
 				e.shared = false
 				s.entries[k] = e
 			}
@@ -346,12 +375,17 @@ func (c *cache[T]) release(snaps []cacheSnap[T]) {
 
 func (c *cache[T]) settle(items []flushItem, stored bool) {
 	for _, it := range items {
-		if !stored && it.encodeErr == nil {
-			continue
-		}
 		s := &c.stripes[it.stripe]
 		s.mu.Lock()
 		k := string(it.key)
+		if !stored && it.encodeErr == nil {
+			if e, ok := s.entries[k]; ok && e.ver == it.ver && !e.listed {
+				s.list(k, &e)
+				s.entries[k] = e
+			}
+			s.mu.Unlock()
+			continue
+		}
 		if e, ok := s.entries[k]; ok && e.ver == it.ver {
 			if e.deleted {
 				delete(s.entries, k)
@@ -364,53 +398,14 @@ func (c *cache[T]) settle(items []flushItem, stored bool) {
 	}
 }
 
-// Flush writes all pending changes to Badger in one batch.
+// Flush writes all pending changes as a checkpoint, and commits it unless
+// commits are manual.
 func (db *DB) Flush() error {
-	db.flushMu.Lock()
-	defer db.flushMu.Unlock()
-
-	batches := make([][]flushItem, len(db.caches))
-	total := 0
-	for i, c := range db.caches {
-		batches[i] = c.pending()
-		total += len(batches[i])
+	ts, err := db.Checkpoint()
+	if err != nil || db.manualCommit {
+		return err
 	}
-	if total == 0 {
-		return nil
-	}
-
-	wb := db.bdb.NewWriteBatch()
-	defer wb.Cancel()
-	var err error
-	for _, items := range batches {
-		for _, it := range items {
-			switch {
-			case it.encodeErr != nil:
-				db.logger.Error("state value could not be encoded, change dropped",
-					"key", string(it.key), "error", it.encodeErr)
-			case it.deleted:
-				err = wb.Delete(it.key)
-			default:
-				db.countLargeValue(it.key, len(it.data))
-				entry := badger.NewEntry(it.key, it.data)
-				entry.ExpiresAt = it.expiresAt
-				err = wb.SetEntry(entry)
-			}
-			if err != nil {
-				break
-			}
-		}
-		if err != nil {
-			break
-		}
-	}
-	if err == nil {
-		err = wb.Flush()
-	}
-	for i, c := range db.caches {
-		c.settle(batches[i], err == nil)
-	}
-	return db.record(db.op.flush, nil, err)
+	return db.Commit(ts)
 }
 
 func (db *DB) runFlusher(interval time.Duration) {
@@ -428,7 +423,7 @@ func (db *DB) runFlusher(interval time.Duration) {
 }
 
 func (db *DB) countLargeValue(key []byte, size int) {
-	if db.largeValues == nil || size <= LargeValueSize {
+	if db.largeValues == nil || size <= LargeValueSize || bytes.HasPrefix(key, []byte(NSWindow+string(keySep))) {
 		return
 	}
 	if _, rid, _, ok := parseRuleKey(string(key)); ok {

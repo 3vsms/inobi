@@ -80,14 +80,14 @@ func (r Risk) SetAlertedLevel(entityType, entityValue string, rank int, ttl time
 		return fmt.Errorf("rank %d out of byte range", rank)
 	}
 	key := entityKey(NSRiskAlertedLevel, entityType, entityValue)
-	return r.db.update(r.db.op.riskLevelSet, key, func(txn *badger.Txn) error {
-		return txn.SetEntry(newEntry(key, []byte{byte(rank)}, ttl)) //nolint:gosec // range checked above
+	return r.db.update(r.db.op.riskLevelSet, [][]byte{key}, func(txn *badger.Txn) error {
+		return txn.SetEntry(newEntry(key, []byte{byte(rank)}, ttl)) //nolint:gosec
 	})
 }
 
 func (r Risk) DeleteAlertedLevel(entityType, entityValue string) error {
 	key := entityKey(NSRiskAlertedLevel, entityType, entityValue)
-	return r.db.update(r.db.op.riskLevelDelete, key, func(txn *badger.Txn) error {
+	return r.db.update(r.db.op.riskLevelDelete, [][]byte{key}, func(txn *badger.Txn) error {
 		return txn.Delete(key)
 	})
 }
@@ -141,7 +141,7 @@ func (r Risk) Delete(entityType, entityValue string) (bool, error) {
 		entityKey(NSRiskAlertedLevel, entityType, entityValue),
 	}
 	found := false
-	err := r.db.update(r.db.op.delete, keys[0], func(txn *badger.Txn) error {
+	err := r.db.update(r.db.op.delete, keys, func(txn *badger.Txn) error {
 		found = false
 		for _, k := range keys {
 			_, err := txn.Get(k)

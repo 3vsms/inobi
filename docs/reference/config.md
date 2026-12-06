@@ -30,6 +30,7 @@ outputs:
 | `functions` | | [Lite functions](udf.md#lite-functions) directory |
 | `metrics` |  | Prometheus metrics configuration |
 | `state` |  | Persistent state directory for key-value operations |
+| `delivery` |  | `at-most-once` (default) or `at-least-once`, see [Delivery](#delivery) |
 | `concurrency` |  | Parallel processing settings |
 | `geoip` |  | GeoIP database configuration |
 | `shutdown_timeout` |  | Maximum time to deliver pending alerts on shutdown (default: `10s`). |
@@ -95,8 +96,9 @@ input:
 | `brokers` | :material-check-circle:{ .req } | List of Kafka broker addresses |
 | `topic` | :material-check-circle:{ .req } | Kafka topic to consume from |
 | `consumer_group` | :material-check-circle:{ .req } | Consumer group ID |
+| `shared_group` |  | Set to `true` to let multiple instances share the consumer group and split the topic's partitions. Otherwise, an instance stops consuming while another instance is in the group |
 | `kafka_version` | :material-check-circle:{ .req } | Kafka version (e.g., `2.0.0`, `3.0.0`). See [list](https://pkg.go.dev/github.com/IBM/sarama#pkg-variables)  |
-| `start_position` |  | `resume` (default) continues from the committed offset. `beginning` and `end` start from the oldest or newest offset |
+| `start_position` |  | `resume` (default) continues from the committed offset. `beginning` and `end` start from the oldest or newest offset. With `at-least-once` delivery, Inobi resumes from its last checkpoint, so `beginning` and `end` only apply when there is no checkpoint yet |
 | `tls` |  | TLS for broker connections. Same fields as the [socket output TLS](#tls_1) |
 | `auth` |  | Authentication configuration |
 | `throttle` |  | Rate limiting configuration |
@@ -598,6 +600,20 @@ metrics:
 
 When enabled, metrics are available at `http://0.0.0.0:8081/metrics`.
 
+## Delivery
+
+Sets the delivery guarantee, see [Delivery Guarantees](../getting-started/architecture.md#delivery-guarantees).
+
+```yaml
+delivery: at-least-once
+```
+
+`at-least-once` requires a Kafka input and only Kafka outputs, with `kafka_version` 0.11.0 or later. It can't be combined with `buffer_mode: drop` or `throttle` mode `discard`, since both can drop events.
+
+Alerts and risk events then have an `id` field, which is also their Kafka message key. An alert sent again after a restart usually has the same ID, so consumers can drop duplicates by it. Aggregation and composite rules should use `event_time` to keep their IDs consistent across replays.
+
+If Kafka permanently rejects an alert, for example because it is too large for the topic, the error is logged and the alert is dropped.
+
 ## State
 
 Configures persistent state storage directory for key-value operations.
@@ -619,7 +635,9 @@ state:
 
 The directory is created automatically if it doesn't exist.
 
-State is kept in memory and written to disk in batches every `flush_interval`, and once more on shutdown. If the process crashes, changes from up to the last `flush_interval` are lost.
+By default, key-value state is kept in memory and written to disk in batches every `flush_interval`, and once more on shutdown. If the process crashes, changes from up to the last `flush_interval` are lost.
+
+With `at-least-once` delivery, all state, including windows, is saved as a checkpoint every `flush_interval`. After an ungraceful shutdown, Inobi resumes from the last checkpoint.
 
 ## Concurrency
 

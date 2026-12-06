@@ -50,6 +50,7 @@ type KafkaInputConfig struct {
 	Brokers         []string            `yaml:"brokers" json:"brokers" validate:"required"`
 	Topic           string              `yaml:"topic" json:"topic" validate:"required"`
 	ConsumerGroup   string              `yaml:"consumer_group" json:"consumer_group" validate:"required"`
+	SharedGroup     bool                `yaml:"shared_group" json:"shared_group,omitempty"`
 	TLS             *ClientTLSConfig    `yaml:"tls" json:"tls,omitempty"`
 	Auth            *KafkaAuthConfig    `yaml:"auth" json:"auth,omitempty"`
 	RawKafkaVersion string              `yaml:"kafka_version" json:"kafka_version" validate:"required"`

@@ -40,7 +40,7 @@ func (s Sources) Save(id string, v any) error {
 	if err != nil {
 		return err
 	}
-	return s.db.update(s.db.op.sourceSave, key, func(txn *badger.Txn) error {
+	return s.db.update(s.db.op.sourceSave, [][]byte{key}, func(txn *badger.Txn) error {
 		return txn.Set(key, data)
 	})
 }
@@ -63,7 +63,7 @@ func (s Sources) List() ([]SourcePosition, error) {
 func (s Sources) Delete(id string) (bool, error) {
 	key := sourceKey(id)
 	found := false
-	err := s.db.update(s.db.op.delete, key, func(txn *badger.Txn) error {
+	err := s.db.update(s.db.op.delete, [][]byte{key}, func(txn *badger.Txn) error {
 		_, err := txn.Get(key)
 		if errors.Is(err, badger.ErrKeyNotFound) {
 			found = false

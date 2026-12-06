@@ -13,8 +13,10 @@ import (
 
 	"github.com/3vsms/inobi/internal/config"
 	"github.com/3vsms/inobi/internal/connector"
+	"github.com/3vsms/inobi/internal/state"
 	"github.com/3vsms/inobi/internal/streams"
 	"github.com/3vsms/inobi/internal/streams/flow"
+
 	"github.com/IBM/sarama"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/xdg-go/scram"
@@ -105,13 +107,25 @@ func (de *DetectionEngine) newKafkaSource(ctx context.Context) (streams.Source, 
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to Kafka: %w", err)
 	}
+	opts := []connector.Opt{
+		connector.WithContext(ctx),
+		connector.WithLogger(de.Logger.Logger),
+	}
+	if !k.SharedGroup {
+		opts = append(opts, connector.WithExclusiveGroup())
+	}
+	if de.config.AtLeastOnce() {
+		drain := cmp.Or(de.config.ShutdownTimeout, config.DefaultShutdownTimeout)
+		de.checkpointer = newCheckpointer(de.state, k.ConsumerGroup,
+			cmp.Or(de.config.State.FlushInterval, state.DefaultFlushInterval), drain, de.Logger.Logger, de.metrics)
+		opts = append(opts, connector.WithAtLeastOnce(drain, de.checkpointer))
+	}
 	source, err := connector.NewKafkaSource(
 		client,
 		k.ConsumerGroup,
 		[]string{k.Topic},
 		connector.StartPosition(de.config.Input.StartPosition),
-		connector.WithContext(ctx),
-		connector.WithLogger(de.Logger.Logger),
+		opts...,
 	)
 	if err != nil {
 		client.Close() //nolint:errcheck

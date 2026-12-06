@@ -37,7 +37,7 @@ func (de *DetectionEngine) buildMatchPipeline(input streams.Flow) []streams.Flow
 	return route(merge, typeRouter, typeRouteCount)
 }
 
-func (de *DetectionEngine) buildAggregationPipeline(input streams.Flow) streams.Flow {
+func (de *DetectionEngine) buildAggregationPipeline(input streams.Flow) (streams.Flow, error) {
 	aggRules := make(map[ruleset.RuleID]*engineRule)
 	for i := range de.matchRules {
 		if de.matchRules[i].ruleType == ruleset.TypeAggregation {
@@ -46,6 +46,13 @@ func (de *DetectionEngine) buildAggregationPipeline(input streams.Flow) streams.
 	}
 	ruleIndices := indexRules(aggRules)
 
+	var restored map[ruleset.RuleID]*connector.WindowState[event]
+	if de.checkpointer != nil {
+		var err error
+		if restored, err = de.restoreWindows(aggRules); err != nil {
+			return nil, err
+		}
+	}
 	// Split input into per-rule flows
 	ruleFlows := route(input, newRuleRouter(ruleIndices), len(ruleIndices))
 
@@ -65,10 +72,26 @@ func (de *DetectionEngine) buildAggregationPipeline(input streams.Flow) streams.
 				de.metrics.lateEventsDropped.WithLabelValues(strconv.Itoa(int(e.rule.id))).Inc()
 			}
 		}
+		if de.config.AtLeastOnce() {
+			opts.Admit = admitWindow
+		}
+		var aw *aggWindow
+		if de.checkpointer != nil {
+			aw = newAggWindow(rule)
+			opts.Snapshots = true
+			opts.Tracker = aw.tracker
+			opts.KeepOnClose = true
+			opts.Restore = restored[rid]
+			opts.InputQuiet = de.inputQuiet
+		}
 		window := connector.NewWindow(rule.timespan, rule.slide, opts)
+		if aw != nil {
+			aw.window = window
+			de.checkpointer.windows = append(de.checkpointer.windows, aw)
+		}
 		pipelines[i] = ruleFlows[i].Via(window).Via(de.newAggregator())
 	}
-	return flow.Merge(pipelines...)
+	return flow.Merge(pipelines...), nil
 }
 
 func (de *DetectionEngine) buildCompositePipeline(input streams.Flow) (streams.Flow, streams.Flow) {
@@ -96,7 +119,13 @@ func (de *DetectionEngine) buildCompositePipeline(input streams.Flow) (streams.F
 }
 
 func (de *DetectionEngine) buildAlertPipeline(input streams.Flow) streams.Flow {
-	output := flow.NewFilter(de.producesOutput, 1)
+	output := flow.NewFilter(func(e event) bool {
+		if !de.producesOutput(e) {
+			e.ack.Done()
+			return false
+		}
+		return true
+	}, 1)
 	alert := de.newAlerter()
 	risk := de.newRiskProcessor()
 	timeout := de.newSuppressor()
@@ -112,7 +141,8 @@ func (de *DetectionEngine) producesOutput(e event) bool {
 
 func (de *DetectionEngine) buildSinkPipeline(lc *Lifecycle, wg *sync.WaitGroup,
 	input streams.Flow, sinks []streams.Sink) {
-	fan := flow.FanOut(input, len(de.config.Outputs))
+	fan, upstreamDone := fanOut(input, len(de.config.Outputs))
+	wg.Go(func() { <-upstreamDone })
 	filterMarshalers := de.newFilterMarshalers()
 	buffers := de.newBufferFlows(lc.Delivery)
 	for i := range sinks {

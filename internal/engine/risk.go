@@ -9,7 +9,6 @@ import (
 	"github.com/3vsms/inobi/internal/maputil"
 	"github.com/3vsms/inobi/internal/ruleset"
 	"github.com/3vsms/inobi/internal/streams"
-	"github.com/3vsms/inobi/internal/streams/flow"
 )
 
 type riskEngine struct {
@@ -23,7 +22,7 @@ type riskEngine struct {
 
 func (de *DetectionEngine) newRiskProcessor() streams.Flow {
 	if de.riskEngine == nil {
-		return flow.NewFlatMap(func(a alert) []sinkMessage {
+		return trackedFlatMap(func(a alert) []sinkMessage {
 			if !a.Rule.AlertEnabled() {
 				return nil
 			}
@@ -31,7 +30,7 @@ func (de *DetectionEngine) newRiskProcessor() streams.Flow {
 		}, 1)
 	}
 	re := de.riskEngine
-	return flow.NewFlatMap(func(a alert) []sinkMessage {
+	return trackedFlatMap(func(a alert) []sinkMessage {
 		rule := a.Rule
 		er := de.findEngineRule(rule.ID, rule.Type)
 		if er == nil || len(er.riskEntries) == 0 {
@@ -44,6 +43,7 @@ func (de *DetectionEngine) newRiskProcessor() streams.Flow {
 		var results []sinkMessage
 		var riskContribs []map[string]any
 		now := time.Now()
+		pos := a.origin
 
 		for idx, entry := range er.riskEntries {
 			entityValue := re.extractEntityValue(a.Event, entry, rule.ID)
@@ -111,10 +111,16 @@ func (de *DetectionEngine) newRiskProcessor() streams.Flow {
 					Decay:       entry.decay,
 				},
 			})
+			if pos != "" {
+				results[len(results)-1].RiskEvent.ID = outputID(idKindRisk, rule.ID, pos, strconv.Itoa(idx))
+			}
 
 			if re.alertsEnabled {
 				riskAlert := re.checkThreshold(entry.entityType, entityValue, now)
 				if riskAlert != nil {
+					if pos != "" {
+						riskAlert.ID = outputID(idKindRiskAlert, rule.ID, pos, strconv.Itoa(idx))
+					}
 					results = append(results, sinkMessage{Type: config.EventTypeAlerts, Alert: riskAlert})
 				}
 			}
