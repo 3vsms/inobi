@@ -630,6 +630,49 @@ func TestKafkaGroupHandler_CaughtUp(t *testing.T) {
 	}
 }
 
+type failingOffsets struct{}
+
+func (failingOffsets) GetOffset(string, int32, int64) (int64, error) {
+	return 0, errors.New("broker down")
+}
+
+func TestKafkaGroupHandler_UncommittedPartition(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		offsets  offsetLookup
+		hwm      int64
+		want     bool
+		wantNext int64
+	}{
+		{"empty", fakeOffsets{sarama.OffsetOldest: 0}, 0, true, 0},
+		{"emptied by retention", fakeOffsets{sarama.OffsetOldest: 500}, 500, true, 500},
+		{"lookup failed", failingOffsets{}, 0, false, -1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h, _ := newTrackedHandler(make(chan any, 1), time.Second)
+			h.offsets = tt.offsets
+			h.markersOnly = func(TopicPartition, int64, int64) (bool, error) { return false, nil }
+			claim := &fakeClaim{initial: sarama.OffsetOldest, messages: make(chan *sarama.ConsumerMessage)}
+			claim.hwm.Store(tt.hwm)
+			h.register(&fakeSession{ctx: t.Context()}, claim)
+			assert.Equal(t, tt.want, h.caughtUp())
+
+			offsets, err := h.pause(t.Context())
+			h.gate.Unlock()
+			require.NoError(t, err)
+			next, ok := offsets[TopicPartition{"t", 0}]
+			if tt.wantNext < 0 {
+				assert.False(t, ok, "no offset to checkpoint")
+				return
+			}
+			assert.Equal(t, tt.wantNext, next, "checkpointed offset")
+		})
+	}
+}
+
 func TestKafkaGroupHandler_CaughtUpAsksBrokerOncePerPosition(t *testing.T) {
 	t.Parallel()
 	h, _ := newTrackedHandler(make(chan any, 1), time.Second)

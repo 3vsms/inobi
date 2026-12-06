@@ -105,7 +105,8 @@ func (ks *KafkaSource) process() {
 		if errors.Is(err, sarama.ErrClosedConsumerGroup) {
 			break
 		}
-		ks.opts.logger.Error("kafka source: consume failed", "error", err, "retry_in", backoff)
+		ks.opts.logger.Warn("kafka source: consumer group session failed, rejoining",
+			"error", err, "retry_in", backoff.String())
 		select {
 		case <-ctx.Done():
 		case <-time.After(backoff):
@@ -313,7 +314,7 @@ func (h *kafkaGroupHandler) mark(committed map[TopicPartition]int64) {
 func (h *kafkaGroupHandler) register(session sarama.ConsumerGroupSession, claim sarama.ConsumerGroupClaim) *claimState {
 	tp := TopicPartition{claim.Topic(), claim.Partition()}
 	c := &claimState{tp: tp, session: session, claim: claim, tracker: ack.NewTracker(tp.String(), nil)}
-	c.next.Store(claim.InitialOffset())
+	c.next.Store(h.initialOffset(claim))
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.claims == nil {
@@ -321,6 +322,20 @@ func (h *kafkaGroupHandler) register(session sarama.ConsumerGroupSession, claim 
 	}
 	h.claims[tp] = c
 	return c
+}
+
+func (h *kafkaGroupHandler) initialOffset(claim sarama.ConsumerGroupClaim) int64 {
+	offset := claim.InitialOffset()
+	if offset != sarama.OffsetOldest || h.offsets == nil {
+		return offset
+	}
+	resolved, err := h.offsets.GetOffset(claim.Topic(), claim.Partition(), sarama.OffsetOldest)
+	if err != nil {
+		h.logger.Debug("kafka source: looking up oldest offset failed", "partition",
+			TopicPartition{claim.Topic(), claim.Partition()}.String(), "error", err)
+		return offset
+	}
+	return resolved
 }
 
 func (h *kafkaGroupHandler) unregister(c *claimState, abandoned bool) {
