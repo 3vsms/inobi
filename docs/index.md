@@ -1,10 +1,38 @@
 # Quickstart
 
+This quickstart guide shows how to install Inobi, write a simple detection rule, and send it test events to trigger your first alert.
+
 Inobi is a real-time security detection engine for streaming event data. It processes JSON events, applies detection rules using configurable expressions, and outputs alerts.
 
-## Initial Setup
+## Install
 
-To get started, download the latest [release](https://github.com/3vsms/inobi/releases).
+### Option 1: Download a release
+
+Download the latest [release](https://github.com/3vsms/inobi/releases) from GitHub.
+
+### Option 2: Install with Go
+
+Ensure Go 1.26 or newer is installed: [Download and install](https://go.dev/doc/install)
+
+Build and install the latest tagged version:
+```text
+go install github.com/3vsms/inobi/cmd/inobi@latest
+```
+
+The binary is placed in a `bin` directory inside your Go path (find with `go env GOPATH`).
+
+### Option 3: Build from source
+
+Ensure Go 1.26 or newer is installed: [Download and install](https://go.dev/doc/install)
+
+Clone the repository and build the binary:
+```text
+git clone https://github.com/3vsms/inobi.git
+cd inobi
+go build -o inobi ./cmd/inobi
+```
+
+---
 
 ## Create a Rule
 
@@ -30,6 +58,8 @@ detection:
 
 This rule alerts on successful logins where the source IP belongs to one of the listed subnets.
 
+---
+
 ## Create a Config
 
 Create `config.yaml` to configure input, output, and rule directory path:
@@ -47,17 +77,21 @@ outputs:
     indent: true
 ```
 
+---
+
 ## Validate
 
 Before running, validate your config and rule syntax:
 ```text
-./inobi validate -c config.yaml
+inobi validate -c config.yaml
 ```
 
 Expected output:
 ```
 OK: 1 rule
 ```
+
+---
 
 ## Run the Engine
 Create the input file:
@@ -67,10 +101,12 @@ touch events.json
 
 Start the detection engine:
 ```text
-./inobi run -c config.yaml
+inobi run -c config.yaml
 ```
 
 Inobi is now watching `events.json` for new events. Operational logs are also written to stdout by default.
+
+---
 
 ## Send Events
 
